@@ -76,6 +76,15 @@ test.describe('Home page', () => {
     await expect(secondary.locator('button')).toHaveCount(12);
   });
 
+  test('status query keeps status output inside Now Playing', async ({ page }) => {
+    await page.goto(`${INDEX_URL}?button=status`);
+
+    const status = page.locator('section.now-playing .now-playing-body pre.status-output');
+    await expect(status).toHaveCount(1);
+    await expect(status).toBeVisible();
+    await expect(status).toContainText(/volume:|MPD error/);
+  });
+
   test('existing GET form names, values, and page links are preserved', async ({ page }) => {
     const form = page.locator('form[name="control_form"]');
     await expect(form).toHaveAttribute('method', 'GET');

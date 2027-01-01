@@ -66,7 +66,8 @@ html_escape () {
 
 }
 
-mpc_post () {
+# クエリをmpcコマンドとして実行
+mpc_action () {
 
 	# クエリ値を加工
 	echo "${query_check}" |
@@ -74,12 +75,7 @@ mpc_post () {
 	sed -e "s/_\-/ \-/g" -e "s/_\%2B/ \+/g" -e "s/\%25/\%/g" |
 
 	# mpcのエラー出力ごと渡す
-	xargs mpc status 2>&1 |
-
-	# 出力をHTML特殊文字から保護
-	html_escape |
-
-	mpc_status2html -v url_hostname="${url_hostname}"
+	xargs mpc 2>&1
 
 }
 
@@ -93,18 +89,15 @@ coverart_url () {
 
 	fi
 
-	# 現在の曲を変数に代入
-	current_song="$(mpc current -f "%file%" 2>/dev/null || :)"
-
 	# 停止中やストリームURLは対象外
-	case "${current_song}" in
+	case "${current_file}" in
 
 		""|http://*|https://*)
 			return 0
 			;;
 
 		*/*)
-			song_path="${current_song%/*}"
+			song_path="${current_file%/*}"
 			;;
 
 		*)
@@ -186,21 +179,12 @@ x_share_url () {
 
 	fi
 
-	# 区切り文字の定義(Unit Separator)
-	sep="$(printf '\037')"
-
-	# 各タグを一度で取得(file, artist, title, album, nameの順)
-	share_info="$(mpc current -f "%file%${sep}%artist%${sep}%title%${sep}%album%${sep}%name%")"
-
-	# 取得結果を各タグに分割(欠落時は空文字)
-	share_uri="${share_info%%"${sep}"*}"
-	share_rest="${share_info#*"${sep}"}"
-	share_artist="${share_rest%%"${sep}"*}"
-	share_rest="${share_rest#*"${sep}"}"
-	share_title="${share_rest%%"${sep}"*}"
-	share_rest="${share_rest#*"${sep}"}"
-	share_album="${share_rest%%"${sep}"*}"
-	share_stream="${share_rest#*"${sep}"}"
+	# 取得済みのタグを共有用変数へ代入
+	share_uri="${current_file}"
+	share_artist="${current_artist}"
+	share_title="${current_title}"
+	share_album="${current_album}"
+	share_stream="${current_stream}"
 
 	# 再生中でない場合(URIが空)は空を出力
 	if [ -z "${share_uri}" ] ; then
@@ -213,7 +197,7 @@ x_share_url () {
 	# タグが揃っている曲はテンプレートより本文を生成
 	if [ -n "${share_artist}" ] && [ -n "${share_title}" ] && [ -n "${share_album}" ] ; then
 
-		share_text="$(mpc current -f "${x_share_template}")"
+		share_text="${current_share_text}"
 
 	# アルバム名が無い曲はアーティスト名とタイトルのみ
 	elif [ -n "${share_artist}" ] && [ -n "${share_title}" ] ; then
@@ -264,6 +248,92 @@ check_mpd_connection "settings/shmpd.conf"
 echo "Content-type: text/html"
 echo ""
 
+# クエリが指定された場合はNow Playingの取得前に実行
+action_status=0
+action_output=""
+if [ -n "${query_check}" ] && [ "${query_check}" != "status" ] ; then
+
+	if action_output="$(mpc_action)" ; then
+		action_status=0
+	else
+		action_status=$?
+	fi
+
+fi
+
+# 現在の曲情報を取得(区切り文字はUnit Separator)
+sep="$(printf '\037')"
+current_info="$(mpc current -f "%file%${sep}%artist%${sep}%title%${sep}%album%${sep}%name%${sep}${x_share_template}" 2>/dev/null || :)"
+
+# 取得結果を各タグに分割(欠落時は空文字)
+current_file="${current_info%%"${sep}"*}"
+current_rest="${current_info#*"${sep}"}"
+current_artist="${current_rest%%"${sep}"*}"
+current_rest="${current_rest#*"${sep}"}"
+current_title="${current_rest%%"${sep}"*}"
+current_rest="${current_rest#*"${sep}"}"
+current_album="${current_rest%%"${sep}"*}"
+current_stream="${current_rest#*"${sep}"}"
+current_share_text="${current_stream#*"${sep}"}"
+current_stream="${current_stream%%"${sep}"*}"
+
+# MPDのステータスを取得
+if [ "${action_status}" -ne 0 ] ; then
+
+	status_text="${action_output}"
+
+else
+
+	status_text="$(mpc status 2>&1 || :)"
+
+fi
+
+# 再生状態の判定
+if [ -n "${current_file}" ] ; then
+
+	case "${status_text}" in
+
+		*"[paused]"*)
+			state_label="Paused"
+			state_class="paused"
+			;;
+
+		*"[playing]"*)
+			state_label="Playing"
+			state_class="playing"
+			;;
+
+		*)
+			state_label="Stopped"
+			state_class="stopped"
+			;;
+
+	esac
+
+else
+
+	state_label="Stopped"
+	state_class="stopped"
+
+fi
+
+# ステータス表示をHTML化(現在の曲行はNow Playingと重複するため除外)
+if [ -n "${current_file}" ] && [ "${action_status}" -eq 0 ] ; then
+
+	status_text="$(printf '%s\n' "${status_text}" | sed '1d')"
+
+fi
+
+if [ -n "${status_text}" ] ; then
+
+	status_html="$(printf '%s\n' "${status_text}" | html_escape | mpc_status2html -v url_hostname="${url_hostname}")"
+
+else
+
+	status_html=""
+
+fi
+
 # X共有リンクの生成(停止中,無効時は空)
 share_intent_url="$(x_share_url)"
 
@@ -290,51 +360,6 @@ if [ -n "${cover_url}" ] ; then
 else
 
 	cover_src="${cover_fallback}"
-
-fi
-
-# 現在の曲情報を取得(区切り文字はUnit Separator)
-sep="$(printf '\037')"
-current_info="$(mpc current -f "%file%${sep}%artist%${sep}%title%${sep}%album%${sep}%name%" 2>/dev/null || :)"
-
-# 取得結果を各タグに分割(欠落時は空文字)
-current_file="${current_info%%"${sep}"*}"
-current_rest="${current_info#*"${sep}"}"
-current_artist="${current_rest%%"${sep}"*}"
-current_rest="${current_rest#*"${sep}"}"
-current_title="${current_rest%%"${sep}"*}"
-current_rest="${current_rest#*"${sep}"}"
-current_album="${current_rest%%"${sep}"*}"
-current_stream="${current_rest#*"${sep}"}"
-
-# 再生状態の判定
-if [ -n "${current_file}" ] ; then
-
-	status_text="$(mpc status 2>/dev/null || :)"
-
-	case "${status_text}" in
-
-		*"[paused]"*)
-			state_label="Paused"
-			state_class="paused"
-			;;
-
-		*"[playing]"*)
-			state_label="Playing"
-			state_class="playing"
-			;;
-
-		*)
-			state_label="Stopped"
-			state_class="stopped"
-			;;
-
-	esac
-
-else
-
-	state_label="Stopped"
-	state_class="stopped"
 
 fi
 
@@ -458,7 +483,7 @@ cat << EOS
 						${album_html}
 						${share_link}
 					</div>
-					<pre class="status-output">$(mpc_post)</pre>
+					<pre class="status-output">${status_html}</pre>
 				</div>
 			</section>
 
