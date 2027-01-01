@@ -50,7 +50,8 @@ test.describe('Home page', () => {
     const hero = page.locator('section.now-playing');
     await expect(hero).toBeVisible();
     await expect(hero.locator('img.cover-art')).toHaveCount(1);
-    await expect(hero.locator('pre')).toHaveCount(0);
+    await expect(hero.locator('.now-playing-body pre.status-output')).toHaveCount(1);
+    await expect(page.locator('section.status-panel')).toHaveCount(0);
     await expect(hero.locator('.track-title')).not.toBeEmpty();
     await expect(hero.locator('.track-artist')).not.toBeEmpty();
 

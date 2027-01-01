@@ -257,6 +257,10 @@ select:focus-visible {
 	align-items: center;
 }
 
+.now-playing-body .status-output {
+	grid-column: 1 / -1;
+}
+
 @media (min-width: 640px) {
 	.now-playing-body {
 		grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);

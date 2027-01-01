@@ -74,7 +74,7 @@ mpc_post () {
 	sed -e "s/_\-/ \-/g" -e "s/_\%2B/ \+/g" -e "s/\%25/\%/g" |
 
 	# mpcのエラー出力ごと渡す
-	xargs mpc 2>&1 |
+	xargs mpc status 2>&1 |
 
 	# 出力をHTML特殊文字から保護
 	html_escape |
@@ -458,6 +458,7 @@ cat << EOS
 						${album_html}
 						${share_link}
 					</div>
+					<pre class="status-output">$(mpc_post)</pre>
 				</div>
 			</section>
 
@@ -564,10 +565,6 @@ cat << EOS
 				</form>
 			</section>
 
-			<section class="status-panel" aria-labelledby="status-title">
-				<h2 id="status-title">Status</h2>
-				<pre>$(mpc_post)</pre>
-			</section>
 		</main>
 
 		<aside>
