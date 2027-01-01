@@ -18,6 +18,7 @@ const THEMES = [
   'grey.css',
   'terminal.css',
 ];
+const LIGHTWEIGHT_THEMES = THEMES.filter((theme) => theme !== 'terminal.css');
 const COVER_TEST_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#335577"/></svg>';
 
 // MPDの操作にはmpcを使用 (MPD_HOST, MPD_PORTは実行環境より継承)
@@ -279,7 +280,7 @@ test.describe('Music player UI', () => {
     expect(motion.animationName).toBe('none');
   });
 
-  test('external dependencies are removed and no external URL requests occur', async ({ page, request }) => {
+  test('lightweight themes have no external dependencies while terminal restores fonts and blur', async ({ page, request }) => {
     writeConf(withOverrides(originalConf, [
       'img_server_host=""',
       'img_server_port=""',
@@ -294,7 +295,7 @@ test.describe('Music player UI', () => {
     await page.waitForLoadState('load');
     await waitForCoverLoaded(page);
 
-    for (const theme of THEMES) {
+    for (const theme of LIGHTWEIGHT_THEMES) {
       const css = await request.get(`/cgi-bin/stylesheet/${theme}`);
       expect(css.status()).toBe(200);
       const body = await css.text();
@@ -303,6 +304,17 @@ test.describe('Music player UI', () => {
       expect(body).not.toMatch(/\bblur\s*\(/i);
       expect(body).not.toMatch(/https?:\/\//i);
     }
+
+    // terminal.cssは所有者明示の例外として外部フォントとblurを復元している
+    const terminal = await request.get('/cgi-bin/stylesheet/terminal.css');
+    expect(terminal.status()).toBe(200);
+    const terminalCss = await terminal.text();
+    expect(terminalCss).toContain("@import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');");
+    expect(terminalCss).toContain("@import url('https://fonts.googleapis.com/css2?family=Noto+Emoji&display=swap');");
+    expect(terminalCss).toContain("font-family: 'VT323', monospace;");
+    expect(terminalCss).toContain("font-family: 'Noto Emoji', sans-serif;");
+    expect(terminalCss).toContain('backdrop-filter: blur(10px);');
+    expect(terminalCss).toContain('backdrop-filter: blur(20px);');
 
     await expect(page.locator('script')).toHaveCount(0);
     const content = await page.content();
@@ -317,11 +329,86 @@ test.describe('Music player UI', () => {
     }
   });
 
+  test('terminal theme applies VT323/Noto Emoji fonts and backdrop blur on desktop and mobile', async ({ page }) => {
+    await page.route(/\/Folder\.jpg$/, (route) => route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: COVER_TEST_SVG,
+    }));
+    await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/css',
+      body: '',
+    }));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(INDEX_URL);
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const link = document.querySelector('link[rel="stylesheet"]');
+      if (!(link instanceof HTMLLinkElement)) {
+        reject(new Error('stylesheet link not found'));
+        return;
+      }
+      link.addEventListener('load', () => resolve(), { once: true });
+      link.addEventListener('error', () => reject(new Error('failed to load terminal.css')), { once: true });
+      link.href = '/cgi-bin/stylesheet/terminal.css?theme-test=1';
+    }));
+
+    const styles = await page.evaluate(() => {
+      const styleOf = (selector) => {
+        const el = document.querySelector(selector);
+        if (!(el instanceof HTMLElement)) {
+          return null;
+        }
+        const style = getComputedStyle(el);
+        return {
+          fontFamily: style.fontFamily,
+          backdropFilter: style.backdropFilter,
+        };
+      };
+      return {
+        body: styleOf('body'),
+        pre: styleOf('pre'),
+        icon: styleOf('.icon'),
+        header: styleOf('header'),
+        section: styleOf('section.now-playing'),
+        button: styleOf('form[name="control_form"] button'),
+        navLink: styleOf('aside nav li a'),
+        footer: styleOf('footer'),
+      };
+    });
+
+    expect(styles.body && styles.body.fontFamily).toMatch(/VT323/);
+    expect(styles.pre && styles.pre.fontFamily).toMatch(/VT323/);
+    expect(styles.icon && styles.icon.fontFamily).toMatch(/Noto Emoji/);
+    expect(styles.header && styles.header.backdropFilter).toMatch(/blur\(10px\)/);
+    expect(styles.section && styles.section.backdropFilter).toMatch(/blur\(20px\)/);
+    expect(styles.button && styles.button.backdropFilter).toMatch(/blur\(10px\)/);
+    expect(styles.navLink && styles.navLink.backdropFilter).toMatch(/blur\(10px\)/);
+    expect(styles.pre && styles.pre.backdropFilter).toMatch(/blur\(10px\)/);
+    expect(styles.footer && styles.footer.backdropFilter).toMatch(/blur\(10px\)/);
+
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await expectNoHorizontalOverflow(page);
+      await expect(page.locator('section.now-playing')).toBeVisible();
+      await expect(page.locator('form[name="control_form"] .transport-btn')).toHaveCount(4);
+    }
+  });
+
   test('all themes render the new layout without horizontal overflow', async ({ page }) => {
     await page.route(/\/Folder\.jpg$/, (route) => route.fulfill({
       status: 200,
       contentType: 'image/svg+xml',
       body: COVER_TEST_SVG,
+    }));
+    await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/css',
+      body: '',
     }));
 
     await page.setViewportSize({ width: 1280, height: 800 });
